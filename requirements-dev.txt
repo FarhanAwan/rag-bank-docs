@@ -1,0 +1,6 @@
+# Local development: the app's packages + the extras the command-line scripts use.
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+chromadb>=0.5                   # persistent local vector store used by scripts/ask.py (index/chroma)
+pypdf>=4.0                      # read PDF policies (the loader supports them when installed)
+faiss-cpu>=1.8                  # optional: FaissStore (exact search); the defaults do not need it

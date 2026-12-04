@@ -1,0 +1,8 @@
+# Streamlit Community Cloud, used because the entrypoint is in this folder.
+# CPU-only torch: the default Linux wheel brings CUDA libraries (gigabytes) that a free CPU host
+# cannot use. If the build log still shows nvidia-* packages, see deploy/README.md "Troubleshooting".
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+numpy>=1.26
+sentence-transformers>=3.0
+streamlit>=1.35,<2

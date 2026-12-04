@@ -206,3 +206,64 @@ cannot fix a weak retriever.
   the bank's retention policy.
 - A cross-encoder reranker and an LLM compressor of retrieved text (Search-o1 style, p. 232) are
   not built; both add latency and need an evaluation first.
+
+## ADR-004 (Day 14): Evaluate every stage separately on a fixed question set, and launch a public demo that holds only fictional data and calls no LLM
+
+**Context.** Days 11-13 were checked with the questions used while building (7, then 9), so the
+numbers flattered the system. Before showing the project to anyone it needs a test it was not
+tuned on, and a way to see *where* an answer goes wrong: a RAG answer can fail at retrieval
+(wrong section), at context building (section retrieved but dropped by the threshold, MMR or the
+budget), at the answer step (right context, wrong quote or wrong citation), or on privacy (an
+identifier reaches the prompt). A public demo of a bank project adds its own risks: real data in
+a public repo, an API key behind a public page, and a heavy image that a free host cannot build.
+
+**Options considered.**
+1. *What to score:* end-to-end "is the answer right" only; **stage by stage: hit@1 / hit@3,
+   context coverage, citation correctness, key facts, PII**, plus the first broken stage.
+2. *How to judge the answer:* human review only; an LLM-as-judge; **key facts matched as
+   phrases** (deterministic, offline, but blind to paraphrases).
+3. *Question set:* reuse the tuning questions; **a new fixed set of 10** covering the risky kinds
+   (identifier, two-part, multi-hop, unanswerable, Roman Urdu); a large set written with the business.
+4. *Demo:* screenshots only; a demo with an LLM and a key; **an extractive demo on the fictional
+   documents** (Hugging Face Docker Space with the model baked in, or Streamlit Community Cloud
+   with an opt-in first-start download).
+
+**Decision.**
+- `eval/questions.jsonl` (10 questions, expected sections per part, also-acceptable citations,
+  key facts, PII strings) and `evaluation.py` (`score_case`, `summarize`, runners for the pipeline
+  and the agent); `scripts/run_eval.py` compares hashing, MiniLM, MiniLM + agent and the
+  multilingual model and writes `results/day14-eval.md`. A test checks that every key fact exists
+  in its expected section, so the set itself cannot be wrong silently.
+- No tuning on these 10 questions. They are the held-out check; changes are made for reasons
+  found in the failures and then re-measured on new questions.
+- Launch: `requirements.txt` is only the app (numpy, sentence-transformers, streamlit); CPU-only
+  torch in both deploy recipes; `RAG_DEMO_MODE=1` removes the LLM switch; `RAG_ALLOW_DOWNLOAD=1`
+  is the only way the code downloads a model; the Dockerfile copies an allow-list of paths;
+  `scripts/predeploy_check.py` blocks a push with stray data, secrets or a heavy requirements file.
+
+**Evidence (`results/day14-eval.md`, extractive answers).** MiniLM + pipeline: hit@3 9/9, context
+8/10, citations 7/10, key facts 4/10, passed 4/10, ~419 input tokens. MiniLM + agent: context 9/10,
+passed 5/10. Hashing: hit@3 5/9, passed 4/10 (its passes are the easy keyword questions).
+Multilingual MiniLM: passed 3/10. Failure stages for the app's path: answer 4 (q03, q05, q06, q09),
+context 1 (q07, multi-hop), refusal 1 (q08: a 0.35 match above the 0.30 threshold). The PII check
+found that `AgenticRAG.run()` sent the raw card number to the embedder and the prompt; it now
+masks first like the pipeline (1 leak -> 0), with a regression test.
+
+**Trade-offs.**
+- Phrase-matched key facts are cheap and repeatable but count a correct paraphrase as a miss and
+  a quote that contains the fact plus a wrong statement as a hit. Fine for extractive answers;
+  an LLM generator needs a judge (with its own calibration) or human review.
+- Ten questions find failure modes, not small differences: 4/10 vs 5/10 is one question.
+- The demo shows extractive answers, which look worse than an LLM's. That is deliberate: no key,
+  no cost, no text sent anywhere, and the page shows exactly what retrieval found.
+- Baking the model into the Docker image makes the image larger (roughly 1-2 GB with CPU torch) but the start fast and offline;
+  the Community Cloud route downloads ~90 MB on first start and sleeps when idle.
+
+**Risks and next steps.**
+- The answer step is the bottleneck. Next: an LLM generator evaluated with `--llm` over several
+  runs, then a judge for paraphrases; a reranker only if "right table, wrong row" remains.
+- Refusal: the threshold alone let an unanswerable banking question through. Add more
+  unanswerable questions and measure the LLM's "Not found" rule before trusting it.
+- Before any client use, the question set must come from the client's real questions (masked),
+  with acceptance thresholds agreed per stage (for example: hit@3 >= 95%, zero PII leaks,
+  refusal on >= 90% of out-of-scope questions).
