@@ -1,0 +1,7 @@
+# What the web app needs (Day 14: kept small so a free cloud host can build it).
+# Streamlit Community Cloud and the Hugging Face Docker image install exactly this file.
+# Everything else (Chroma for scripts/ask.py, FAISS, PDF loading): pip install -r requirements-dev.txt
+# The tests need only numpy (hashing embedder): python -m unittest discover -s tests
+numpy>=1.26                     # vectors, cosine, in-memory store, hashing embedder
+sentence-transformers>=3.0      # all-MiniLM-L6-v2 on CPU (pulls in torch; see deploy/README.md for CPU-only torch)
+streamlit>=1.35,<2              # web UI; pin the exact version you tested: pip show streamlit

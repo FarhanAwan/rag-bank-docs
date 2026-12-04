@@ -3,7 +3,7 @@
 Ask questions about a bank's policy documents and get a short answer **with its sources**
 (document ID and section), or an honest "Not found in the documents".
 
-Work in progress: Day 1 of 4. Design decisions: [docs/architecture.md](docs/architecture.md).
+Work in progress: Day 2 of 4. Design decisions: [docs/architecture.md](docs/architecture.md).
 
 Study companion: "An Illustrated Guide to AI Agents" by Maarten Grootendorst and Jay Alammar
 (O'Reilly), chapter 4 (memory, RAG and context engineering). The code is my own; page
@@ -29,3 +29,35 @@ question needs and cite them. The document metadata is part of the design from d
 classification decides who may see a document (a customer bot gets only `Public`), the
 effective date decides which version is current, and the document ID and section number are
 what a compliance reviewer checks.
+
+### Day 12: Retrieval-augmented generation, then agentic RAG
+
+The book's RAG has two stages (ch. 4, p. 203-205): **ingestion** embeds the documents once and
+stores the vectors in a database (the agent's long-term memory), and **inference** embeds the
+question with the same model, compares it with every stored vector by cosine similarity,
+puts the most similar items into the prompt and lets the LLM answer from them. The book embeds
+whole one-line documents; real policies need **chunking** first (my addition): one vector for a
+whole policy blurs every topic in it, and a whole policy in the prompt wastes the context window.
+
+What I measured (all-MiniLM-L6-v2, CPU):
+- "I was charged twice, when do I get my money back?" shares no words with "Duplicate charge,
+  same merchant and amount". The keyword baseline returns the fee table; the hashing embedder
+  refuses (nothing above its threshold); the embedding model finds POL-CARD-007 §4 Timelines at
+  rank 1 with 40-word chunks (cosine 0.43), but only at rank 6 with 80-word chunks, where the
+  duplicate-charge row shares a chunk with other dispute types. **Chunk size changes what the
+  model can find.**
+- Scores are relative, not probabilities: the right chunk scored 0.43 and an off-topic fee
+  notice 0.38. A threshold (0.30 here) turns "nothing relevant" into "Not found in the
+  documents" (the book suggests a minimum similarity on p. 209); Day 13 tunes it.
+- **Agentic RAG** (p. 213-216) makes search a tool. For "My dispute was rejected. Can I take it
+  further, and how long will that take?" the agent searched three times: the user's words
+  (card policy only), a rewrite in policy words (found the complaint policy's Escalation section,
+  0.55), and a search inside POL-CX-002 because the card policy's §6 points to it. The cost:
+  three embeddings and searches instead of one, and with an LLM planner, extra model calls.
+- Rewriting is not free either: on the KYC question the rewritten query alone ranked the right
+  section second. The agent keeps the results of every search, so the first search's hit is
+  not lost.
+
+Design decision: ADR-002 (section-aware 40-word chunks with 10 words overlap, a local
+sentence-transformers model, Chroma with metadata filters, one index per audience, sync by
+document hash, a similarity threshold and numbered citations).
