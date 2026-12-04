@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+# local vector store and model caches (Day 12+)
+index/
+chroma/
+*.faiss
+# never commit real client documents
+data/private/
+# audit manifests written by ask.py --audit (may hold redacted questions)
+audit*.json
+# Streamlit secrets (Day 14 deploy): never commit
+.streamlit/secrets.toml
