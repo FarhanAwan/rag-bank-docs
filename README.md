@@ -3,7 +3,7 @@
 Ask questions about a bank's policy documents and get a short answer **with its sources**
 (document ID and section), or an honest "Not found in the documents".
 
-Work in progress: Day 2 of 4. Design decisions: [docs/architecture.md](docs/architecture.md).
+Work in progress: Day 3 of 4. Design decisions: [docs/architecture.md](docs/architecture.md).
 
 Study companion: "An Illustrated Guide to AI Agents" by Maarten Grootendorst and Jay Alammar
 (O'Reilly), chapter 4 (memory, RAG and context engineering). The code is my own; page
@@ -61,3 +61,39 @@ What I measured (all-MiniLM-L6-v2, CPU):
 Design decision: ADR-002 (section-aware 40-word chunks with 10 words overlap, a local
 sentence-transformers model, Chroma with metadata filters, one index per audience, sync by
 document hash, a similarity threshold and numbered citations).
+
+### Day 13: Context engineering (what goes into the prompt, in what order, in how many tokens)
+
+The book closes chapter 4 with context engineering (p. 223-237): the model sees far more than the
+user's question (system prompt, history, past experiences, retrieved text, tools), and the output
+can be improved either by changing the model or by optimising that input. Bigger windows do not
+remove the problem: needle-in-a-haystack tests looked fine, but harder long-context benchmarks
+(RULER and others) showed quality dropping as the context grows, and every extra token costs
+money, latency and memory. So the goal is the right information, in the right place and format.
+
+What I built: `context_builder.py` + `pipeline.py` (see ADR-003), a tuning script, an audit
+manifest per answer, cleaner citations and a Streamlit UI (`app.py`).
+
+What I measured (all-MiniLM-L6-v2; `results/day13-tuning.md`, 9 questions incl. 2 two-part ones):
+
+| Setting | Correct context | Input tokens / question |
+|---|---|---|
+| Default: threshold 0.30, 3 sources, 350-token budget, MMR 0.7 | 8 / 9 | ~369 |
+| 1 source only | 7 / 9 (a two-part question loses a part) | ~249 |
+| 100-token budget | 7 / 9 | ~246 |
+| Threshold 0.45 | 7 / 9 (duplicate-charge section dropped) | ~302 |
+| Grid best: threshold 0.40, 2 sources, 200 tokens, MMR 0.5 | 8 / 9 | ~296 |
+| All four documents in every prompt (not built, for scale) | everything is there | ~2,140 |
+
+- The duplicate-charge question with a card number: the number is masked to `**** 4421` in the
+  prompt and removed from the search query; 8 candidates become 5 sources after merging (the
+  three Timelines chunks become one source, 2 repeated lines removed), MMR keeps 3: 322 source
+  tokens, 494 input tokens. The system prompt's hash is the same for every question, so a
+  provider can cache that prefix.
+- Limits cannot rescue a weak retriever: the hashing fallback stays at 5/9 for every setting.
+- The one miss (a rejected dispute -> escalation in the complaint policy) is a multi-hop
+  question: `--agentic` handles it with a second, targeted search, not with a bigger context.
+
+Design decision: ADR-003 (a context builder with a token budget, MMR, edge ordering, redaction,
+tagged sources and a manifest per answer). Run the UI after `pip install streamlit` with
+`streamlit run app.py`.

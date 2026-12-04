@@ -130,3 +130,79 @@ machine has no GPU and no internet access for the code (models only from the loc
 - *Production scale:* hundreds of thousands of chunks and many users need a server vector store
   (pgvector or SQL Server's vector type keep it inside the bank's existing database estate),
   hybrid search (keywords + vectors, book p. 204) for IDs like "POL-CX-002", and re-ranking.
+
+## ADR-003 (Day 13): A context builder with a token budget, MMR, edge ordering, redaction, tagged sources and a manifest per answer
+
+**Context.** Day 12 pasted the top-3 chunks into the prompt as they came: overlapping chunks of
+one section repeated the same lines, three chunks could say the same thing, a question with a
+card number sent that number to the embedder and the prompt, and nothing recorded what the
+model had actually seen. The book's chapter 4 ends on context engineering (p. 223-237): the
+quality of the output depends on the whole input, not only the user's prompt; a bigger window
+is not a reason to fill it (needle-in-a-haystack hides the drop that RULER and later work found,
+"context rot", p. 226-228); cost, latency and memory grow with every token (p. 228); and the
+context is the specification of what the agent did (p. 237). A bank adds three constraints:
+personal data must be minimised, documents edited by many people may carry instructions, and
+an auditor must be able to reconstruct any answer.
+
+**Options considered.**
+1. *How much context:* fill the window ("the model will find it"); a fixed top-k; **a token
+   budget plus a maximum number of sources**, after a similarity threshold.
+2. *Redundancy:* none; exact deduplication; **merge overlapping chunks of a section + drop near
+   duplicates (cosine >= 0.95) + Maximal Marginal Relevance** (book p. 232-235); a cross-encoder
+   reranker (better relevance, one more model to host: later).
+3. *Order:* retrieval rank; **edge order** (best first, second best last, weakest in the middle:
+   the "lost in the middle" effect, p. 236).
+4. *Prompt format:* numbered plain text; **`<source id="S1" doc=... section=... effective=...>`
+   blocks** that separate data from instructions, after a stable system prompt.
+5. *Audit:* log the answer only; **log a manifest per answer**: redacted question, settings,
+   document IDs, sections, chunk IDs, scores, effective dates, token counts, dropped candidates
+   with the reason, flags, and hashes of the stable prefix and of the whole context.
+
+**Decision.**
+- `context_builder.build_context()` runs, in this order: redact (card numbers keep the last 4,
+  CNIC, IBAN), threshold (0.30 MiniLM / 0.15 hashing), injection tripwire (instruction-like lines
+  removed and flagged), merge by section, near-duplicate drop, MMR (lambda 0.7) to at most
+  **3 sources**, a **350-token source budget** capped by the window room (window - output
+  reserve - system - history - question), line-level cut of the last source when it does not fit
+  (table header kept), edge ordering, then the messages: system prompt, last 2 chat turns
+  (redacted), user message with `<source>` blocks and the question.
+- The embedder never sees identifiers: retrieval uses the redacted question with the masked
+  identifiers removed (`search_query()`).
+- Citations: the model cites `[S1]`; the UI shows `[1]`, `[2]` numbered by first use and a Sources
+  list of only the cited sources, with title and effective date; unknown labels become `[?]` and
+  raise a warning.
+- `RagPipeline` is the single path used by `scripts/ask.py`, `scripts/tune_context.py` and the
+  Streamlit app; `result.manifest()` is the audit record (`ask.py --audit file.json`, the app's
+  download button).
+
+**Evidence (`results/day13-tuning.md`, 9 questions: 7 one-fact incl. one with no answer, 2
+two-part).** With MiniLM the default reaches 8/9 correct contexts at ~369 input tokens per
+question; one source or a 100-token budget drops a part of the two-part cheque-book question
+(7/9); a threshold of 0.45 loses the duplicate-charge section. The grid's best (threshold 0.40,
+2 sources, 200-token budget, MMR 0.5) also scores 8/9, at ~296 tokens. The remaining miss
+(rejected dispute -> escalation in another document) needs the agentic multi-hop search of
+ADR-002, not a bigger context. The hashing fallback scores 5/9 whatever the limits: limits
+cannot fix a weak retriever.
+
+**Trade-offs.**
+- The defaults (0.30 / 3 sources / 350 tokens) are deliberately looser than the grid's best:
+  nine questions are too few to tune a threshold to two decimals, and a missing section costs
+  more (a wrong answer) than ~70 extra tokens. Day 14's evaluation set decides.
+- Merging a section brings its sibling chunks along (more complete tables, ~30 more source
+  tokens per question than Day 12's raw chunks).
+- MMR adds a different document for diversity; on the duplicate-charge question it swapped the
+  "Reporting window" section (0.81 similar to the Timelines section) for the fee table, which the
+  question does not need. Lambda is a tuning knob, not a free win (MMR 0.5 lost a question).
+- The injection tripwire is a regex and catches only obvious phrasing. The real controls are the
+  tagged sources plus rule 4 of the system prompt, read-only tools, human approval for any
+  action, and review of who can publish documents into the index.
+- Edge ordering matters little at ~500 tokens; it is cheap insurance for longer contexts.
+
+**Risks and next steps.**
+- Token counts are estimates (4 characters = 1 token); use the provider's tokenizer or usage
+  numbers before quoting costs to a client.
+- The manifest holds the redacted question and document identifiers, not document text; a full
+  replay needs the document versions (their hashes are in the index metadata) and must follow
+  the bank's retention policy.
+- A cross-encoder reranker and an LLM compressor of retrieved text (Search-o1 style, p. 232) are
+  not built; both add latency and need an evaluation first.
