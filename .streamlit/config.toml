@@ -1,0 +1,9 @@
+# Streamlit settings for this app (checked in; secrets go in .streamlit/secrets.toml, which is gitignored).
+[server]
+# Streamlit's file watcher imports every module of transformers to find their paths: slow, CPU-heavy
+# and a log full of "No module named 'torchvision'" tracebacks. The app does not need live reload.
+fileWatcherType = "none"
+# For a local run add --server.address localhost (Streamlit otherwise listens on every network interface).
+
+[browser]
+gatherUsageStats = false

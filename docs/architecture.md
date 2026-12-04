@@ -3,6 +3,39 @@
 Written the way a solution architect records decisions: context, options, decision,
 trade-offs, risks. One entry per design change.
 
+## Final summary (Day 30, 2026-11-21)
+
+**The system in one paragraph.** A local retrieval-augmented assistant that answers questions about four
+fictional bank policies and cites the document and section for every claim. Ingestion splits policies into
+section-aware 40-word chunks (10 overlap), embeds them with a local all-MiniLM-L6-v2 model and stores them
+in Chroma with metadata, one index per audience (a public-only index for public questions). At question
+time a context builder masks card and ID numbers before search, applies a similarity threshold ("Not
+found" below it), merges and de-duplicates sections, runs MMR under a token budget, orders sources and
+writes a manifest with prefix and context hashes; an agentic mode re-searches for multi-hop questions. A
+10-question eval scores every stage separately (hit@k, context, citations, key facts, PII).
+
+| Decision | Choice | ADR |
+|---|---|---|
+| Approach | local RAG with cited sources, not fine-tuning or a hosted search | [ADR-001](#adr-001-day-11-answer-policy-questions-with-local-retrieval-augmented-generation-and-cited-sources) |
+| Chunks, embeddings, store | section-aware 40-word chunks, local MiniLM, Chroma with metadata filters, one index per audience | [ADR-002](#adr-002-day-12-section-aware-40-word-chunks-a-local-minilm-embedding-model-chroma-with-metadata-filters-one-index-per-audience) |
+| Context | builder with budget, MMR, edge ordering, redaction, tagged sources and a manifest per answer | [ADR-003](#adr-003-day-13-a-context-builder-with-a-token-budget-mmr-edge-ordering-redaction-tagged-sources-and-a-manifest-per-answer) |
+| Evaluation and launch | stage-by-stage eval on a fixed set; public demo with fictional data and no LLM | [ADR-004](#adr-004-day-14-evaluate-every-stage-separately-on-a-fixed-question-set-and-launch-a-public-demo-that-holds-only-fictional-data-and-calls-no-llm) |
+
+**Known limits.**
+- Ten questions is a smoke test: retrieval hit@3 is 9/9, yet only 4/10 pass end to end (5/10 agentic)
+  because the answer step is extractive; no LLM answer step was evaluated.
+- Key facts are matched as text, so a correct paraphrase counts as a miss.
+- Four short documents; no PDFs with tables, scans, versions or per-role access rights.
+- Not deployed: the Docker / Streamlit Cloud files are ready, Streamlit is not installed on the course
+  laptop, so the UI never ran; no demo GIF yet.
+
+**Next steps.**
+1. Add the LLM answer step (local model first) and score it with `run_eval.py --llm` over several runs,
+   then a calibrated LLM-as-judge for paraphrases.
+2. Grow the eval to ~50 questions with a held-out half; tune threshold and MMR on one half only.
+3. Hybrid search plus a cross-encoder reranker; refusal measured on 10+ unanswerable questions.
+4. Production shape: per-role filters, document versions, manifests in an audit store.
+
 ## ADR-001 (Day 11): Answer policy questions with local retrieval-augmented generation and cited sources
 
 **Context.** Branch and call-centre staff ask policy questions all day ("How long does a
