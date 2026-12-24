@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
+from .answer import CITE, cited
 from .loader import estimate_tokens
 
 CONTEXT_SYSTEM_PROMPT = """You answer questions from bank staff about Demo Bank's policy documents.
@@ -52,9 +53,10 @@ INJECTION = re.compile(
 
 # PII minimisation: the question goes into prompts, logs and maybe a cloud API. Mask first.
 PII_PATTERNS = [
-    ("card", re.compile(r"\b(?:\d[ -]?){12,18}(\d{4})\b"), r"**** \1"),
-    ("cnic", re.compile(r"\b\d{5}-\d{7}-\d\b"), "*****-*******-*"),
-    ("iban", re.compile(r"\bPK\d{2}[A-Z]{4}\d{12}(\d{4})\b"), r"PK** **** **** \1"),
+    # IBAN first: written in groups of four, its digits also look like a card number
+    ("iban", re.compile(r"\bPK\d{2}[ -]?[A-Z]{4}[ -]?(?:\d{4}[ -]?){3}(\d{4})\b", re.I), r"PK** **** **** \1"),
+    ("card", re.compile(r"\b(?:\d[ -]?){11,18}(\d{4})\b"), r"**** \1"),        # 15 digits (Amex) and more
+    ("cnic", re.compile(r"\b\d{5}-?\d{7}-?\d\b"), "*****-*******-*"),          # with or without dashes
 ]
 
 
@@ -176,6 +178,15 @@ def _lines(text):
     return [ln for ln in text.splitlines() if ln.strip()]
 
 
+def remove_injection(hit):
+    """Take instruction-like lines out of a retrieved chunk. Returns (hit, removed lines)."""
+    lines = _lines(hit.text)
+    bad = [ln for ln in lines if INJECTION.search(ln)]
+    if bad:
+        hit = type(hit)(hit.score, hit.chunk_id, "\n".join(ln for ln in lines if ln not in bad), hit.metadata)
+    return hit, [{"chunk": hit.chunk_id, "line": ln[:120]} for ln in bad]
+
+
 def _is_table_header(lines, i):
     return lines[i].startswith("|") and (i == 0 or not lines[i - 1].startswith("|"))
 
@@ -285,11 +296,9 @@ def build_context(question, hits, embedder, settings=None, history=None, min_sco
     # 2. injection scan (line level)
     safe = []
     for h in kept:
-        lines = _lines(h.text)
-        bad = [ln for ln in lines if INJECTION.search(ln)]
+        h, bad = remove_injection(h)
         if bad:
-            flags["injection_lines"] += [{"chunk": h.chunk_id, "line": ln[:120]} for ln in bad]
-            h = type(h)(h.score, h.chunk_id, "\n".join(ln for ln in lines if ln not in bad), h.metadata)
+            flags["injection_lines"] += bad
             trace.append(f"injection: {len(bad)} line(s) removed from {h.chunk_id}")
         if h.text.strip():
             safe.append(h)
@@ -404,14 +413,11 @@ def _source(g, rank):
 
 
 # ------------------------------------------------------------------ citations
-CITE = re.compile(r"\[(S\d+)\]")
-
-
 def check_citations(text, pack):
     """Which labels the answer cites, which do not exist, and which sources went unused."""
-    cited = list(dict.fromkeys(CITE.findall(text)))
-    valid = [c for c in cited if pack.source(c)]
-    return {"cited": valid, "invalid": [c for c in cited if not pack.source(c)],
+    labels = cited(text)
+    valid = [c for c in labels if pack.source(c)]
+    return {"cited": valid, "invalid": [c for c in labels if not pack.source(c)],
             "unused": [s.label for s in pack.sources if s.label not in valid]}
 
 
@@ -419,9 +425,9 @@ def render_citations(text, pack):
     """Answer text with [S1] -> [1] and a 'Sources' list of ONLY the cited sources, numbered in
     order of first use. Labels that do not exist are marked [?] so nobody trusts them."""
     order = {}
-    for label in CITE.findall(text):
-        if pack.source(label) and label not in order:
+    for label in cited(text):
+        if pack.source(label):
             order[label] = len(order) + 1
-    body = CITE.sub(lambda m: f"[{order[m.group(1)]}]" if m.group(1) in order else "[?]", text)
+    body = CITE.sub(lambda m: " ".join(f"[{order.get(c, '?')}]" for c in cited(m.group(0))), text)
     refs = [f"[{n}] {pack.source(label).long_citation}" for label, n in order.items()]
     return body, refs

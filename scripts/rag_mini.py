@@ -1,6 +1,7 @@
 """Day 12: rag_mini.py - a whole RAG in one file: chunk -> embed -> cosine -> top-k -> prompt."""
 import re
 from pathlib import Path
+from zlib import crc32
 
 import numpy as np
 
@@ -17,7 +18,7 @@ def chunks(text):                                    # (section, chunk text) - c
         for line in lines:
             if cur and len(" ".join(cur + [line]).split()) > MAX_WORDS:
                 out.append((head, "\n".join(cur)))
-                cur = [cur[-1]] if len(cur[-1].split()) <= OVERLAP else []   # overlap: aakhri line
+                cur = [cur[-1]] if len(cur[-1].split()) <= OVERLAP else []   # overlap: the last line
             cur.append(line)
         out.append((head, "\n".join(cur)))
     return out
@@ -35,7 +36,7 @@ def embedder():                                      # the real model if it is i
             v = np.zeros((len(texts), 512))
             for i, t in enumerate(texts):
                 for w in re.findall(r"[a-z]+", t.lower()):
-                    v[i, hash(w) % 512] += 1
+                    v[i, crc32(w.encode()) % 512] += 1    # hash() changes on every run
             return v / np.linalg.norm(v, axis=1, keepdims=True).clip(1e-9)
         return hashed
 

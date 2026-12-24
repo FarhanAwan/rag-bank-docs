@@ -33,6 +33,9 @@ class LoaderTests(unittest.TestCase):
         public = load_documents(DATA, allowed_classifications={"Public"})
         self.assertEqual([d.doc_id for d in public], ["SOC-RET-2026H2"])
 
+    def test_an_empty_allow_list_allows_nothing(self):
+        self.assertEqual(load_documents(DATA, allowed_classifications=set()), [])
+
     def test_keyword_baseline_finds_the_fee_table(self):
         score, doc, sec = search(self.docs, "What is the fee for SMS alerts?")[0]
         self.assertEqual((doc.doc_id, sec.number), ("SOC-RET-2026H2", "4"))

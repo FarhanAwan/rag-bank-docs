@@ -103,13 +103,17 @@ def main():
     with st.sidebar:
         st.header("Settings")
         audience = st.radio("Audience", ["Staff (all documents)", "Customer (Public only)"])
+        chat_key = f"chat: {audience}"           # one chat per audience: staff answers quote Internal text
         embedder_kind = st.selectbox("Embedder", ["auto", "st", "hash"],
                                      help="auto = MiniLM if cached, else the hashing fallback")
         use_llm = False if demo else st.toggle("Use an LLM (LLM_PROVIDER)", value=False,
                                                help="Off = extractive answers, nothing leaves the machine")
+        get_pipeline = st.cache_resource(build_pipeline)
+        pipe = get_pipeline(embedder_kind, audience.startswith("Customer"), use_llm)
         st.subheader("Context limits")
         values = {
-            "min_score": st.slider("Threshold (min cosine)", 0.0, 0.6, 0.30, 0.05),
+            "min_score": st.slider("Threshold (min cosine)", 0.0, 0.6,          # MiniLM 0.30, hashing 0.15
+                                   pipe.retriever.embedder.default_min_score, 0.05),
             "fetch_k": st.slider("Candidates fetched", 1, 15, 8),
             "max_sources": st.slider("Max sources in the prompt", 1, 6, 3),
             "max_context_tokens": st.slider("Token budget for sources", 50, 1000, 350, 50),
@@ -117,14 +121,12 @@ def main():
             "history_turns": st.slider("Chat turns kept", 0, 5, 2),
         }
         if st.button("Clear chat"):
-            st.session_state["chat"] = []
+            st.session_state[chat_key] = []
 
-    get_pipeline = st.cache_resource(build_pipeline)
-    pipe = get_pipeline(embedder_kind, audience.startswith("Customer"), use_llm)
     settings = settings_from(values)
     st.caption(f"Embedder: {pipe.retriever.embedder.name} · {pipe.retriever.store.count()} chunks indexed")
 
-    chat = st.session_state.setdefault("chat", [])
+    chat = st.session_state.setdefault(chat_key, [])
     cols = st.columns(len(SAMPLES))
     picked = None
     for col, q in zip(cols, SAMPLES):

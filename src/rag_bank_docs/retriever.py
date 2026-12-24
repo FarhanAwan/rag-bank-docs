@@ -33,6 +33,12 @@ class Retriever:
     # ------------------------------------------------------------ ingestion
     def sync(self, docs):
         """Make the index match `docs`. Returns what changed (an audit line for the ops log)."""
+        files = {}
+        for doc in docs:                                  # check everything before the first write
+            if doc.doc_id in files:
+                raise ValueError(f"Document ID {doc.doc_id} is in two files: {files[doc.doc_id]} and {doc.source}. "
+                                 "Keep one version. Nothing was written to the index.")
+            files[doc.doc_id] = doc.source
         indexed = self.store.doc_hashes()
         report = {"added": [], "updated": [], "removed": [], "unchanged": [], "chunks": 0}
         current = {}

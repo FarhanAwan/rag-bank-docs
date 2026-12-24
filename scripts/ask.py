@@ -61,6 +61,8 @@ def main():
     args.question = " ".join(args.question)           # the whole question works even without quotes
     if not args.question and not args.sync_only:
         ap.error("give a question, or --sync-only")
+    if args.agentic and (args.audit or args.show_context):
+        ap.error("--audit and --show-context need the normal path: --agentic keeps no context record")
 
     t0 = time.perf_counter()
     embedder = make_embedder(args.embedder)
@@ -70,7 +72,10 @@ def main():
     store = make_store(args.store, embedder, path=index_dir if args.store == "chroma" else None)
     retriever = Retriever(embedder, store, args.chunk_words, args.overlap)
     docs = load_documents(args.data, allowed_classifications=allowed)
-    report = retriever.sync(docs)
+    try:
+        report = retriever.sync(docs)
+    except ValueError as err:                         # two files with one Document ID
+        sys.exit(f"[index] stopped: {err}")
     print(f"[index] {embedder.name} ({embedder.dim} dims) in {store.name}: {store.count()} chunks | "
           f"added {len(report['added'])}, updated {len(report['updated'])}, removed "
           f"{len(report['removed'])}, unchanged {len(report['unchanged'])} "
@@ -91,6 +96,8 @@ def main():
             print(f"       why: {s.note}")
             for f in s.found:
                 print(f"       found: {f}")
+        for f in result.metadata["injection_lines"]:
+            print(f"  !! instruction-like line removed from {f['chunk']}: {f['line']!r}")
     else:                                       # Day 13: context builder + clean citations
         settings = ContextSettings(fetch_k=args.fetch_k, min_score=args.min_score,
                                    max_sources=args.max_sources,
@@ -130,7 +137,7 @@ def main():
         print("\nMessages for the LLM:")
         for m in result.messages:
             print(f"--- {m['role']} ---\n{m['content']}")
-    print(f"\nQ: {args.question}\nA ({result.mode}): {result.text}")
+    print(f"\nQ: {result.question}\nA ({result.mode}): {result.text}")       # the masked question
     if result.hits:
         print("\nSources:")
         for line in result.sources:

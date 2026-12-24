@@ -1,4 +1,4 @@
-"""Day 14 Banao: a RAG eval by hand, stage by stage. Plain Python, no packages, no model."""
+"""Day 14: a RAG eval by hand, stage by stage. Plain Python, no packages, no model."""
 import re
 
 # For each question: which sections are right, which facts the answer needs, which secret must not leak
@@ -28,7 +28,7 @@ def has_fact(text, fact):                     # whole phrase only: "2 working da
 def score(case, run):
     exp = case["expected"]
     s = {"hit@3": any(x in exp for x in run["ranked"][:3]) if exp else None}
-    s["context"] = all(x in run["context"] for x in exp) if exp else not run["context"]   # refusal = khaali
+    s["context"] = all(x in run["context"] for x in exp) if exp else not run["context"]   # refusal = empty
     s["citation"] = bool(run["cited"]) and all(c in exp for c in run["cited"]) if exp else not run["cited"]
     s["facts"] = all(has_fact(run["answer"], f) for f in case["facts"])
     s["pii"] = not case["pii"] or case["pii"] not in run["prompt"]

@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 
 from .answer import NOT_FOUND, RagAnswer, answer_question, build_messages, extractive_answer
-from .context_builder import redact, search_query
+from .context_builder import redact, remove_injection, search_query
 from .embedder import STOPWORDS
 
 SMALL_TALK = re.compile(r"^\s*(hi|hello|salam|thanks?|thank you|ok|okay|bye)\b[\s!.]*$", re.I)
@@ -109,7 +109,7 @@ You can search the documents as often as needed (max 4 times). Reply with ONE JS
         except ValueError:
             return Step("answer", note="planner reply was not JSON: answer with what we have")
         where = {"doc_id": data["doc_id"]} if data.get("doc_id") else {}
-        return Step(data.get("action", "answer"), data.get("query", question), where, note="LLM planner")
+        return Step(data.get("action", "answer"), data.get("query") or question, where, note="LLM planner")
 
 
 class AgenticRAG:
@@ -131,7 +131,7 @@ class AgenticRAG:
         raw = question
         question, _ = redact(raw)
         query = search_query(raw)
-        steps, collected = [], {}
+        steps, collected, removed = [], {}, []
         for _ in range(self.max_steps + 1):
             step = self.planner.next_action(query, steps, list(collected.values()), self.min_score)
             steps.append(step)
@@ -139,24 +139,28 @@ class AgenticRAG:
                 break
             hits = self.retriever.retrieve(step.query, k=self.k, min_score=self.min_score,
                                            where={**self.base_where, **step.where})
+            scanned = [remove_injection(h) for h in hits]      # before the planner or the prompt sees the text
+            removed += [line for _, bad in scanned for line in bad if line not in removed]
+            hits = [h for h, _ in scanned if h.text.strip()]
             step.found = [f"{h.citation} ({h.score:.2f})" for h in hits]
             for h in hits:                           # keep the best score per chunk
                 if h.chunk_id not in collected or h.score > collected[h.chunk_id].score:
                     collected[h.chunk_id] = h
+        meta = {"steps": steps, "injection_lines": removed}
         if steps[-1].action == "direct":
             return RagAnswer(question, "You're welcome. Ask me about any Demo Bank policy.",
-                             mode="direct", metadata={"steps": steps})
+                             mode="direct", metadata=meta)
         hits = sorted(collected.values(), key=lambda h: -h.score)[: self.k + 2]
         if not hits:
-            return RagAnswer(question, NOT_FOUND, mode="not_found", metadata={"steps": steps})
+            return RagAnswer(question, NOT_FOUND, mode="not_found", metadata=meta)
         if self.llm is None or self.llm.provider == "fake":
             text = extractive_answer(question, hits, self.retriever.embedder, max_lines=3,
                                      focus=f"{query} {rewrite(query)}", per_document=True)
             return RagAnswer(question, text, hits, build_messages(question, hits), "extractive",
-                             {"steps": steps})
+                             meta)
         resp = self.llm.generate(build_messages(question, hits))
         return RagAnswer(question, resp.content.strip(), hits, build_messages(question, hits), "llm",
-                         {**resp.metadata, "steps": steps})
+                         {**resp.metadata, **meta}).check_citations()
 
 
 def vanilla(question, retriever, llm=None, k=3, where=None):

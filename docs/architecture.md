@@ -26,8 +26,8 @@ writes a manifest with prefix and context hashes; an agentic mode re-searches fo
   because the answer step is extractive; no LLM answer step was evaluated.
 - Key facts are matched as text, so a correct paraphrase counts as a miss.
 - Four short documents; no PDFs with tables, scans, versions or per-role access rights.
-- Not deployed: the Docker / Streamlit Cloud files are ready, Streamlit is not installed on the course
-  laptop, so the UI never ran; no demo GIF yet.
+- Not deployed: the Docker / Streamlit Cloud files are ready but were never used. The UI runs locally
+  (demo GIF of 2026-11-22 in `docs/demo.gif`).
 
 **Next steps.**
 1. Add the LLM answer step (local model first) and score it with `run_eval.py --llm` over several runs,
@@ -133,6 +133,7 @@ machine has no GPU and no internet access for the code (models only from the loc
 - `sync()` compares a hash of each document's text and the chunking settings with what is
   indexed: changed documents are deleted and re-indexed (never two versions side by side),
   removed documents are deleted, unchanged ones are reused. The report is an audit line.
+  Two files with the same Document ID stop the sync with an error before anything is written.
 - A similarity threshold (0.30 for MiniLM, 0.15 for hashing) below which the answer is "Not
   found in the documents"; numbered sources `[S1]` in the prompt; a check that the answer cites
   a source that exists.

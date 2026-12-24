@@ -4,9 +4,13 @@ Streamlit needed. Run from the repository root:  python -m unittest discover -s 
 """
 import importlib.util
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -64,12 +68,26 @@ class FakeLLM:
 
 class RedactionTests(unittest.TestCase):
     def test_card_cnic_iban_are_masked(self):
-        text, counts = redact("card 5412 7534 0012 4421, CNIC 35202-1234567-1, IBAN PK36SCBL0000001123456702")
+        text, counts = redact("card 5412 7534 0012 4421, CNIC 35202-1234567-1, IBAN PK36DEMO0000001123456702")
         self.assertNotIn("5412", text)
         self.assertIn("**** 4421", text)
         self.assertIn("*****-*******-*", text)
         self.assertIn("PK** **** **** 6702", text)
         self.assertEqual(counts, {"card": 1, "cnic": 1, "iban": 1})
+
+    def test_other_ways_to_write_an_identifier_are_masked_too(self):
+        for text, secret in [("CNIC 3520212345671", "35202"),                       # no dashes
+                             ("card 3782 822463 10005", "822463"),                  # 15 digits
+                             ("IBAN pk36demo0000001123456702", "0000001123"),       # lower case
+                             ("IBAN PK36 DEMO 0000 0011 2345 6702", "DEMO")]:       # groups of four
+            clean, counts = redact(text)
+            self.assertNotIn(secret, clean)
+            self.assertEqual(sum(counts.values()), 1, text)
+            self.assertEqual(search_query(text), text.split()[0])                   # nothing left to embed
+
+    def test_phone_numbers_amounts_and_dates_stay(self):
+        for text in ["call 0300 1234567", "PKR 8,500 on 2026-07-01", "dispute DSP-1042, 45 days"]:
+            self.assertEqual(redact(text), (text, {}))
 
     def test_search_query_has_no_identifiers(self):
         q = search_query(CARD_Q)
@@ -164,6 +182,13 @@ class CitationTests(unittest.TestCase):
         self.assertTrue(refs[0].startswith("[1] " + self.pack.source("S2").citation))
         self.assertEqual(len(refs), 2)
 
+    def test_two_labels_in_one_bracket_count_for_both(self):
+        self.assertEqual(check_citations("A [S1, S2].", self.pack)["cited"], ["S1", "S2"])
+        self.assertEqual(check_citations("A [S1; S9].", self.pack)["invalid"], ["S9"])
+        body, refs = render_citations("Credit in 10 days [S2 and S1]. Made up [S1, S9].", self.pack)
+        self.assertEqual(body, "Credit in 10 days [1] [2]. Made up [2] [?].")
+        self.assertEqual(len(refs), 2)
+
     def test_check_citations(self):
         c = check_citations("A [S1]. B [S7].", self.pack)
         self.assertEqual(c["cited"], ["S1"])
@@ -192,8 +217,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_public_only_never_puts_internal_text_in_the_context(self):
         pipe = RagPipeline.from_folder(ROOT / "data" / "policies", "hash", public_only=True)
-        pack = pipe.build("I was charged twice, when do I get my money back?")
-        self.assertTrue(all(s.classification == "Public" for s in pack.sources))
+        for question in ["How much is the SMS alert fee?", "Can staff ask the customer for the CVV?"]:
+            pack = pipe.build(question, settings=ContextSettings(min_score=0.0))
+            self.assertTrue(pack.sources, question)              # an empty list would prove nothing
+            self.assertEqual({s.classification for s in pack.sources}, {"Public"})
 
 
 class ScriptAndAppTests(unittest.TestCase):
@@ -213,6 +240,57 @@ class ScriptAndAppTests(unittest.TestCase):
         for key in ("answer", "sources", "context_rows", "token_rows", "manifest_json", "messages"):
             self.assertIn(key, view)
         json.loads(view["manifest_json"])
+
+    def run_script(self, *args, seed="0"):
+        env = {**os.environ, "LLM_PROVIDER": "fake", "RAG_EMBEDDER": "hash", "PYTHONHASHSEED": seed,
+               "HF_HUB_OFFLINE": "1", "HF_HOME": str(ROOT / "no-such-cache"), "PYTHONIOENCODING": "utf-8"}
+        return subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True,
+                              text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+
+    def test_agentic_answer_does_not_print_the_raw_card_number(self):
+        r = self.run_script("scripts/ask.py", CARD_Q, "--agentic", "--store", "memory")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("**** 4421", r.stdout)
+        self.assertNotIn("5412 7534", r.stdout)
+
+    def test_agentic_refuses_an_audit_file_it_would_not_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_script("scripts/ask.py", CARD_Q, "--agentic", "--store", "memory",
+                                "--audit", str(Path(tmp) / "audit.json"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--audit", r.stderr)
+
+    def test_rag_mini_gives_the_same_scores_on_every_run(self):
+        code = ("import sys, runpy; sys.modules['sentence_transformers'] = None; "       # force the fallback
+                "runpy.run_path('scripts/rag_mini.py')")
+        first, second = (self.run_script("-c", code, seed=s).stdout for s in ("1", "2"))
+        self.assertIn("hashing embedder", first)
+        self.assertEqual(first, second)
+
+
+@unittest.skipUnless(importlib.util.find_spec("streamlit"), "streamlit not installed")
+class AppPageTests(unittest.TestCase):
+    """The page itself, run by Streamlit's own test tool (no browser)."""
+
+    def setUp(self):
+        from streamlit.testing.v1 import AppTest
+        env = mock.patch.dict(os.environ, {"RAG_EMBEDDER": "hash", "LLM_PROVIDER": "fake"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.page = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+
+    def test_the_threshold_starts_at_the_embedders_own_value(self):
+        slider = next(s for s in self.page.slider if s.label.startswith("Threshold"))
+        self.assertAlmostEqual(slider.value, HashingEmbedder.default_min_score)
+
+    def test_a_customer_never_sees_the_staff_chat(self):
+        self.page.chat_input[0].set_value("Can staff ask the customer for the CVV?").run()
+        self.assertIn("Staff must never ask", str([m.value for m in self.page.markdown]))
+        self.page.radio[0].set_value("Customer (Public only)").run()
+        self.page.chat_input[0].set_value("How much is the SMS alert fee?").run()
+        shown = str([m.value for m in self.page.markdown] + [c.value for c in self.page.code])
+        self.assertIn("SMS", shown)
+        self.assertNotIn("Staff must never ask", shown)
 
 
 if __name__ == "__main__":

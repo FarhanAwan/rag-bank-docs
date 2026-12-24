@@ -57,7 +57,6 @@ so the running app never downloads anything.
    data/policies/                  ->  data/policies/
    ```
    Do **not** copy `index/`, `data/private/`, `.env`, `results/` or `eval/` (not needed to run).
-   In the Space card, replace `YOUR-USERNAME` with your GitHub user name.
 5. Commit and push:
    ```bash
    cd demo-bank-policy-assistant

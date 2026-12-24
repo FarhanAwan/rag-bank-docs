@@ -13,6 +13,12 @@ import numpy as np
 from .chunker import readable_lines
 
 NOT_FOUND = "Not found in the documents."
+CITE = re.compile(r"\[(S\d+(?:[\s,;]+(?:and\s+)?S\d+)*)\]")      # [S1], [S1, S2], [S1; S2], [S1 and S2]
+
+
+def cited(text):
+    """The source labels an answer cites, in order of first use: ["S1", "S2"]."""
+    return list(dict.fromkeys(label for group in CITE.findall(text) for label in re.findall(r"S\d+", group)))
 
 SYSTEM_PROMPT = """You answer questions from bank staff about Demo Bank's policy documents.
 Rules:
@@ -39,7 +45,14 @@ class RagAnswer:
 
     @property
     def cited_labels(self):
-        return sorted(set(re.findall(r"\[S(\d+)\]", self.text)), key=int)
+        return sorted((label[1:] for label in cited(self.text)), key=int)
+
+    def check_citations(self):
+        """An answer that cites nothing, or a source that does not exist, gets a warning."""
+        bad = [n for n in self.cited_labels if not 1 <= int(n) <= len(self.hits)]
+        if NOT_FOUND not in self.text and (not self.cited_labels or bad):
+            self.metadata["citation_warning"] = "answer cites no valid source: check before use"
+        return self
 
 
 def build_messages(question, hits):
@@ -98,8 +111,4 @@ def answer_question(question, retriever, llm=None, k=3, min_score=None, where=No
         return RagAnswer(question, text, hits, messages, "extractive",
                          {"prompt_tokens_estimate": tokens})
     resp = llm.generate(messages)
-    result = RagAnswer(question, resp.content.strip(), hits, messages, "llm", resp.metadata)
-    bad = [n for n in result.cited_labels if int(n) > len(hits)]
-    if NOT_FOUND not in result.text and (not result.cited_labels or bad):
-        result.metadata["citation_warning"] = "answer cites no valid source: check before use"
-    return result
+    return RagAnswer(question, resp.content.strip(), hits, messages, "llm", resp.metadata).check_citations()

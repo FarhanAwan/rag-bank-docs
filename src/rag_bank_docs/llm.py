@@ -45,8 +45,15 @@ def estimate_tokens(text):
 
 
 def estimate_cost(model, prompt_tokens, completion_tokens):
-    """USD for one call. Output tokens cost more than input tokens (5x for Claude)."""
-    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    """USD for one call. Output tokens cost more than input tokens (5x for Claude).
+    The reply can name a dated id or a fallback model: a paid call must never show as $0."""
+    known = next((name for name in PRICES if model.startswith(name)), None)
+    if known:
+        price_in, price_out = PRICES[known]
+    elif model.startswith("claude"):
+        price_in, price_out = max(PRICES.values())      # not in the table: use the highest price we know
+    else:
+        price_in, price_out = 0.0, 0.0                  # local or fake model
     return (prompt_tokens * price_in + completion_tokens * price_out) / 1_000_000
 
 

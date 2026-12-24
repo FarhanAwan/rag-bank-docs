@@ -20,9 +20,9 @@ documents (`data/private/` is git-ignored).
 
 ![Demo: a question, the answer with [1], the Sources list and the context inspector](docs/demo.gif)
 
-> GIF made on 2026-11-22 from browser screenshots of a real run (demo mode, MiniLM, 39 chunks) with
-> `projects/tools/make_demo_gif.py`: a cited answer, the Sources list, the context steps, and "Not found in
-> the documents". Still: [docs/screenshots/app-answer.png](docs/screenshots/app-answer.png). Local run:
+> GIF made on 2026-11-22 from browser screenshots of a real run (demo mode, MiniLM, 39 chunks):
+> a cited answer, the Sources list, the context steps, and "Not found in the documents". Still:
+> [docs/screenshots/app-answer.png](docs/screenshots/app-answer.png). Local run:
 > `streamlit run app.py --server.address localhost`; `.streamlit/config.toml` turns the file watcher off
 > (otherwise it imports every `transformers` module and fills the log with `torchvision` tracebacks).
 > Live demo, fictional documents only: *link added after deployment* (see [deploy/README.md](deploy/README.md)).
@@ -57,7 +57,7 @@ python scripts/ask.py "How much is the SMS alert fee?"
 python scripts/ask.py "My dispute was rejected. Can I take it further?" --agentic
 python scripts/run_eval.py                            # -> results/day14-eval.md
 python scripts/predeploy_check.py                     # before any public deploy
-python -m unittest discover -s tests                  # 63 tests, offline (numpy is enough)
+python -m unittest discover -s tests                  # 78 tests, offline (numpy is enough)
 ```
 
 Without the model, add `--embedder hash --store memory` to `ask.py` (or set
@@ -143,6 +143,10 @@ What the numbers say:
   scanned pages and access rights per role; none of that is tested here.
 - Tokens are estimates (4 characters = 1 token); timings come from one busy laptop.
 - The injection check is a regex tripwire, not a defence.
+- `--agentic` masks identifiers, removes injected lines and warns about an answer without a source, but it
+  has no token budget and writes no audit record. Both are open design decisions.
+- Two files with the same Document ID stop the sync with an error that names both. The person decides
+  which version stays; the program never guesses by date.
 
 ## Troubleshooting (found while testing on a laptop, 2026-11-20)
 
@@ -212,7 +216,7 @@ rag-bank-docs/
 │   ├── loader.py, chunker.py, embedder.py, vector_store.py, retriever.py
 │   ├── answer.py, agentic.py, context_builder.py, pipeline.py, llm.py
 │   └── evaluation.py           Run, score_case, summarize, run_pipeline, run_agentic (Day 14)
-├── tests/                      test_loader, test_rag, test_context, test_eval (63 tests, offline)
+├── tests/                      test_loader, test_rag, test_context, test_eval (78 tests, offline)
 ├── requirements.txt            the app only (what a cloud host installs)
 └── requirements-dev.txt        + Chroma, pypdf, FAISS for the command-line scripts
 ```

@@ -2,7 +2,7 @@
 
 Supported files:
     .md / .txt   standard library only (the sample data in data/policies/)
-    .pdf         needs `pypdf` (in requirements.txt); one Section per page
+    .pdf         needs `pypdf` (in requirements-dev.txt); one Section per page
 
 Each Markdown file starts with a title line and a small header block ("Key: value" lines):
 Document ID, Owner, Effective date, Classification. Headings like "## 4. Timelines" become
@@ -90,6 +90,7 @@ def load_documents(folder, allowed_classifications=None):
 
     allowed_classifications: e.g. {"Public"} for a customer-facing bot. Documents with another
     classification are skipped here, before they can ever reach an index or a prompt.
+    None = no filter; an empty list allows nothing.
     """
     folder = Path(folder)
     docs = []
@@ -102,7 +103,7 @@ def load_documents(folder, allowed_classifications=None):
             doc = parse_pdf(path, source)
         else:
             doc = parse_markdown(path.read_text(encoding="utf-8"), source)
-        if allowed_classifications and doc.metadata.get("classification") not in allowed_classifications:
+        if allowed_classifications is not None and doc.metadata.get("classification") not in allowed_classifications:
             continue
         docs.append(doc)
     return docs
